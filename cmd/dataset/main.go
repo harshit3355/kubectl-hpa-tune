@@ -218,6 +218,11 @@ func readFile(a *Acc, path string) (int, int, error) {
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
+			// Read to the end of the gzip stream so its CRC-32 and size are
+			// checked: a corrupt or truncated download fails here.
+			if _, err := io.Copy(io.Discard, gz); err != nil {
+				return rows, bad, fmt.Errorf("gzip check: %w", err)
+			}
 			return rows, bad, nil
 		}
 		if err != nil {
