@@ -21,7 +21,9 @@ spec:
           args: ["server", "-work", "20ms"]
           ports: [{containerPort: 8080}]
           readinessProbe:
-            httpGet: {path: /healthz, port: 8080}
+            # TCP, not HTTP: a pod starved of CPU must stay ready (the Service
+            # keeps sending to it and the HPA keeps counting its CPU).
+            tcpSocket: {port: 8080}
             periodSeconds: 2
           resources:
             requests: {cpu: 200m, memory: 64Mi}
