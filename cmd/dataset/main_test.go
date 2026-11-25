@@ -5,6 +5,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/harshit3355/kubectl-hpa-tune/internal/data"
 )
 
 // A tiny fixture: 6 minutes. MS_A has 2 instances and varies; MS_B is flat;
@@ -60,12 +62,12 @@ func TestExtractFixture(t *testing.T) {
 }
 
 func TestExtractRoundTrip(t *testing.T) {
-	in := []Service{{"MS_1", 3, []float64{1.5, math.NaN(), 2.25}}, {"MS_0", 1, []float64{0.1234567, 2, 3}}}
+	in := []Service{{ID: "MS_1", Instances: 3, Demand: []float64{1.5, math.NaN(), 2.25}}, {ID: "MS_0", Instances: 1, Demand: []float64{0.1234567, 2, 3}}}
 	var b bytes.Buffer
 	if err := Write(&b, in); err != nil {
 		t.Fatal(err)
 	}
-	out, err := ReadExtract(&b)
+	out, err := data.ReadExtract(&b)
 	if err != nil || len(out) != 2 || out[0].ID != "MS_0" || out[0].Demand[0] != 0.123 ||
 		!math.IsNaN(out[1].Demand[1]) || out[1].Instances != 3 {
 		t.Fatalf("%+v %v", out, err)
