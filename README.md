@@ -47,15 +47,41 @@ Nothing here replaces these tools; they tune other things.
 
 As far as I know none of them recommends `spec.behavior`.
 
+## Tested in a real cluster
+
+`e2e/run.sh` (the `e2e` CI job) runs the real HPA controller on kind with
+metrics-server. One workload (CPU request = limit = 200m, 20 ms of CPU per
+request, target 70%, 1-15 replicas) gets the same 28-minute load twice, in
+turn: bursts of 24 requests/s every 9 minutes over a 3 requests/s base. The
+first HPA has no `spec.behavior`; the second gets the one this tool recommends
+for that demand (scale-up window 60 s, scale-down window 600 s, 10% per 60 s).
+Run 45652717879 (details in `reports/e2e-ci.md`):
+
+| behavior | real scale events | simulated | replica-minutes real / simulated | timed-out requests |
+|---|---:|---:|---:|---:|
+| default | 12 | 10 | 117.0 / 101.8 | 3667 of 20158 |
+| tuned | 3 | 3 | 100.6 / 94.8 | 3874 of 20180 |
+
+The tuned HPA scaled 3 times against 12 for the default, and the simulator
+predicted 3 against 10. Replica-minutes were 6% (tuned) and 15% (default) above the
+simulator's; I have not isolated the cause. Request timeouts were about the same in both runs: they come from the first
+minutes of each burst, before any behavior can help. The first real run
+exposed a bug: the controller truncates the scale-down percent limit and the
+simulator rounded it up, so a 10% limit blocked scale-down at 4 pods in the
+simulator only. It is fixed, with a test. One workload, one schedule, one run
+per behavior, and the behavior was tuned on the same demand it was run on:
+this checks the simulator against the controller, not the recommendation on
+unseen load.
+
 ## Status
 
-Phase 1: simulator, tuner, CLI (file and Prometheus), the dataset extract and the
-benchmark protocol. The benchmark has not been run, and there is no kind
-end-to-end test against a real cluster yet. `--hpa ns/name` is not implemented.
+Phase 1: simulator, tuner, CLI (file and Prometheus), the dataset extract, the
+benchmark protocol and the kind end-to-end test. The benchmark has not been run.
+`--hpa ns/name` is not implemented.
 
 ## Limits so far
 
-- The simulator is checked against hand-computed numbers, not against a real controller yet.
+- The simulator is checked against hand-computed numbers and one real-cluster run (above), not against many workloads.
 - Demand is a series of cores. Replayed history was shaped by the deployment that produced it: when pods were saturated, usage understates demand, so the replay is optimistic about saturated periods.
 - Single metric (CPU Utilization), one metric window, a fixed pod start delay, immediate pod deletion, and no node-level effects (no autoscaler lag, no pending pods).
 - The history must contain the bursts you care about; a few quiet days say little about a launch day.
