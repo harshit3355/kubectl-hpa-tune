@@ -1,0 +1,65 @@
+# One namespace's workload: the server, its Service, and the load generator.
+# __NS__ and __IMAGE__ are filled in by e2e/run.sh. The HPA is applied
+# separately (it differs between the two namespaces). The load generator
+# starts at 0 replicas and the script scales both to 1 together.
+apiVersion: v1
+kind: Namespace
+metadata: {name: __NS__}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: server, namespace: __NS__}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: server}}
+  template:
+    metadata: {labels: {app: server}}
+    spec:
+      containers:
+        - name: server
+          image: __IMAGE__
+          args: ["server", "-work", "20ms"]
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 200m, memory: 64Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: server, namespace: __NS__}
+spec:
+  selector: {app: server}
+  ports: [{port: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: loadgen, namespace: __NS__}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: loadgen}}
+  template:
+    metadata: {labels: {app: loadgen}}
+    spec:
+      containers:
+        - name: loadgen
+          image: __IMAGE__
+          args: ["loadgen", "-target", "http://server:8080/work", "-schedule", "/etc/schedule/schedule.txt"]
+          ports: [{containerPort: 8080}]
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          volumeMounts:
+            - {name: schedule, mountPath: /etc/schedule}
+      volumes:
+        - name: schedule
+          configMap: {name: schedule}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: loadgen, namespace: __NS__}
+spec:
+  selector: {app: loadgen}
+  ports: [{port: 8080}]
