@@ -264,7 +264,7 @@ func downLimit(cur int, ev []rec, now float64, r Rules) int {
 		if p.Type == Pods {
 			prop = start - p.Value
 		} else {
-			prop = int(math.Ceil(float64(start) * (1 - float64(p.Value)/100)))
+			prop = int(float64(start) * (1 - float64(p.Value)/100)) // the controller truncates here (int32 conversion); scale-up rounds up
 		}
 		res = pick(res, prop)
 	}

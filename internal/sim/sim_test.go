@@ -145,3 +145,15 @@ func TestScaleUpRate(t *testing.T) {
 		t.Fatalf("events/hour %v", r.EventsPerHour())
 	}
 }
+
+// The controller truncates the scale-down limit (int32 conversion), so 10% of
+// 4 pods still lets one pod go; the real-cluster test showed this.
+func TestDownLimitTruncates(t *testing.T) {
+	r := Rules{SelectPolicy: SelectMax, Policies: []Policy{{Type: Percent, Value: 10, PeriodSeconds: 60}}}
+	if got := downLimit(4, nil, 0, r); got != 3 {
+		t.Fatalf("downLimit(4, 10%%) = %d, want 3", got)
+	}
+	if got := downLimit(10, nil, 0, r); got != 9 {
+		t.Fatalf("downLimit(10, 10%%) = %d, want 9", got)
+	}
+}
