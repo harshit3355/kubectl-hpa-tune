@@ -73,7 +73,13 @@ func server(args []string) {
 	n := calibrate(*work)
 	log.Printf("work %v = %d loops", *work, n)
 	http.HandleFunc("/work", func(w http.ResponseWriter, r *http.Request) {
-		spin(n)
+		// In slices, so work for a client that already gave up stops.
+		for i := 0; i < 10; i++ {
+			if r.Context().Err() != nil {
+				return
+			}
+			spin(n / 10)
+		}
 		fmt.Fprintln(w, "ok")
 	})
 	http.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintln(w, "ok") })

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test on a throwaway kind cluster with the real HPA controller.
-# The same load (e2e/schedule.txt: bursts every 9 minutes, 30 minutes in all)
-# hits two copies of one workload (CPU request = limit = 200m, 20 ms of CPU
+# The same load (e2e/schedule.txt: bursts every 9 minutes, 28 minutes in all)
+# hits one workload twice, one run after the other (CPU request = limit = 200m, 20 ms of CPU
 # per request, HPA CPU target 70%, 1-15 replicas):
 #   default-behavior: an HPA with no spec.behavior;
 #   tuned-behavior:   an HPA with the spec.behavior kubectl-hpa-tune
@@ -120,66 +120,77 @@ spec:
 YAML
     if [[ -n ${2:-} ]]; then sed 's/^/  /' "$2"; fi
 }
-for ns in $NS_DEF $NS_TUN; do
+metric() { kubectl get --raw "/api/v1/namespaces/$1/services/loadgen:8080/proxy/metrics" 2>/dev/null | awk -v m="$2" '$1 == m {print $2}'; }
+echo "t,namespace,desired,current,pods" >"$OUT/samples.csv"
+
+# run_one <namespace> [behavior file]: deploy, run the whole schedule, sample
+# the HPA every 5 s, save the load generator's numbers, remove the namespace.
+# The two runs go one after the other: the CPU requests of both would not fit
+# on a CI runner's 2 CPUs next to kind's own pods.
+run_one() {
+    local ns=$1 beh=${2:-} deadline t0 now want got
     sed -e "s#__NS__#$ns#g" -e 's#__IMAGE__#e2e-app:e2e#' e2e/manifests/workload.yaml | kubectl apply -f - >/dev/null
     kubectl -n "$ns" create configmap schedule --from-file=schedule.txt=e2e/schedule.txt >/dev/null
-done
-hpa $NS_DEF | kubectl apply -f - >/dev/null
-hpa $NS_TUN "$OUT/behavior.yaml" | kubectl apply -f - >/dev/null
-for ns in $NS_DEF $NS_TUN; do
+    hpa "$ns" "$beh" | kubectl apply -f - >/dev/null
     kubectl -n "$ns" rollout status deploy/server --timeout 300s
     deadline=$((SECONDS + 300))
     until [[ $(kubectl -n "$ns" get hpa server -o jsonpath='{.status.conditions[?(@.type=="ScalingActive")].status}') == True ]]; do
         ((SECONDS < deadline)) || fail "$ns: the HPA never became active"
         sleep 5
     done
-done
-log "ok: both HPAs are active"
-
-# --- the load -------------------------------------------------------------------
-for ns in $NS_DEF $NS_TUN; do kubectl -n "$ns" scale deploy/loadgen --replicas=1 >/dev/null; done
-for ns in $NS_DEF $NS_TUN; do kubectl -n "$ns" rollout status deploy/loadgen --timeout 120s >/dev/null; done
-log "load started: $total s"
-t0=$(date +%s)
-echo "t,namespace,desired,current,pods" >"$OUT/samples.csv"
-metric() { kubectl get --raw "/api/v1/namespaces/$1/services/loadgen:8080/proxy/metrics" 2>/dev/null | awk -v m="$2" '$1 == m {print $2}'; }
-finished() { [[ $(metric "$1" loadgen_finished) == 1 ]]; }
-while :; do
-    now=$(($(date +%s) - t0))
-    # Both listings come out sorted by namespace, so paste lines them up.
-    paste -d, \
-        <(kubectl get hpa -A -o jsonpath='{range .items[*]}{.metadata.namespace},{.status.desiredReplicas},{.status.currentReplicas}{"\n"}{end}') \
-        <(kubectl get deploy -A -l app=server -o jsonpath='{range .items[*]}{.metadata.namespace},{.status.replicas}{"\n"}{end}') |
-        awk -F, -v t=$now '{print t "," $1 "," $2 "," $3 "," $5}' >>"$OUT/samples.csv"
-    if ((now >= total)) && finished $NS_DEF && finished $NS_TUN; then break; fi
-    ((now < total + 300)) || fail "the load generators did not finish"
-    sleep 5
-done
-log "load finished after $now s"
+    kubectl -n "$ns" scale deploy/loadgen --replicas=1 >/dev/null
+    kubectl -n "$ns" rollout status deploy/loadgen --timeout 120s >/dev/null
+    log "$ns: load started, $total s"
+    t0=$(date +%s)
+    while :; do
+        now=$(($(date +%s) - t0))
+        paste -d, \
+            <(kubectl -n "$ns" get hpa server -o jsonpath='{.status.desiredReplicas},{.status.currentReplicas}{"\n"}') \
+            <(kubectl -n "$ns" get deploy server -o jsonpath='{.status.replicas}{"\n"}') |
+            awk -F, -v t=$now -v n="$ns" '{print t "," n "," $1 "," $2 "," $3}' >>"$OUT/samples.csv"
+        if ((now >= total)) && [[ $(metric "$ns" loadgen_finished) == 1 ]]; then break; fi
+        ((now < total + 300)) || fail "$ns: the load generator did not finish"
+        sleep 5
+    done
+    log "$ns: load finished after $now s"
+    kubectl get --raw "/api/v1/namespaces/$ns/services/loadgen:8080/proxy/metrics" >"$OUT/$ns-loadgen-metrics.txt"
+    kubectl -n "$ns" logs deploy/loadgen >"$OUT/$ns-loadgen.log" || true
+    kubectl -n "$ns" get hpa server -o yaml >"$OUT/$ns-hpa.yaml"
+    kubectl -n "$ns" get events --field-selector reason=SuccessfulRescale -o jsonpath='{range .items[*]}{.count}{"\n"}{end}' |
+        awk '{s += ($1 == "" ? 1 : $1)} END {print s + 0}' >"$OUT/$ns-rescales.txt"
+    if [[ -n $beh ]]; then
+        # The behavior in the cluster must be the one the CLI printed.
+        want=$(hpa x "$beh" | kubectl create --dry-run=client -o json -f - | jq -S .spec.behavior)
+        got=$(kubectl -n "$ns" get hpa server -o json | jq -S .spec.behavior)
+        [[ $want == "$got" ]] || fail "$ns: the HPA's spec.behavior differs from the recommendation"
+    else
+        [[ $(kubectl -n "$ns" get hpa server -o json | jq -c .spec.behavior) == null ]] || fail "$ns: the HPA has a behavior"
+    fi
+    kubectl delete ns "$ns" --wait=true >/dev/null
+}
+run_one $NS_DEF
+run_one $NS_TUN "$OUT/behavior.yaml"
 
 # --- measurements ---------------------------------------------------------------
 # events <ns>: changes of desiredReplicas within the schedule.
 events() { awk -F, -v n="$1" -v T=$total '$2 == n && $1 <= T {d = $3 + 0; if (seen && d != last) c++; last = d; seen = 1} END {print c + 0}' "$OUT/samples.csv"; }
 # rmin <ns>: replica-minutes within the schedule (existing pods, sampled).
 rmin() { awk -F, -v n="$1" -v T=$total '$2 == n && $1 <= T {if (seen) s += prev * ($1 - pt); prev = $5 + 0; pt = $1; seen = 1} END {printf "%.1f", s / 60}' "$OUT/samples.csv"; }
-rescales() { kubectl -n "$1" get events --field-selector reason=SuccessfulRescale -o jsonpath='{range .items[*]}{.count}{"\n"}{end}' | awk '{s += ($1 == "" ? 1 : $1)} END {print s + 0}'; }
+mt() { awk -v m="$2" '$1 == m {print $2}' "$OUT/$1-loadgen-metrics.txt"; }
 ms() { awk -v s="${1:-0}" 'BEGIN {printf "%.0f", s * 1000}'; }
 {
     echo "# e2e: real HPA on kind, default behavior vs the behavior kubectl-hpa-tune recommends"
     echo
-    echo "Same load on both ($total s: bursts of 40 requests/s over a 5 requests/s base, 20 ms CPU per request, pod CPU request = limit = 200m, HPA target ${TARGET}%, 1-$MAX replicas). Scale events are changes of the HPA's desiredReplicas sampled every 5 s; the simulator ran on the same demand."
+    echo "Same load on both, one run after the other ($total s: bursts of 24 requests/s over a 3 requests/s base, 20 ms CPU per request, pod CPU request = limit = 200m, HPA target ${TARGET}%, 1-$MAX replicas). Scale events are changes of the HPA's desiredReplicas sampled every 5 s; the simulator ran on the same demand."
     echo
     echo "| behavior | real scale events | simulated scale events | SuccessfulRescale events | replica-minutes (real) | replica-minutes (simulated) | requests sent | timed out | failed | p95 latency (ms) |"
     echo "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
 } >"$OUT/summary.md"
 for row in "default:$NS_DEF" "tuned:$NS_TUN"; do
     name=${row%%:*} ns=${row#*:}
-    kubectl get --raw "/api/v1/namespaces/$ns/services/loadgen:8080/proxy/metrics" >"$OUT/$ns-loadgen-metrics.txt"
-    kubectl -n "$ns" logs deploy/loadgen >"$OUT/$ns-loadgen.log" || true
-    kubectl -n "$ns" get hpa server -o yaml >"$OUT/$ns-hpa.yaml"
     ev=$(events "$ns")
     eval "${name}_events=$ev"
-    echo "| $name | $ev | $(sim_events "$name") | $(rescales "$ns") | $(rmin "$ns") | $(sim_rmin "$name") | $(metric "$ns" loadgen_sent_total) | $(metric "$ns" loadgen_timed_out_total) | $(metric "$ns" loadgen_failed_total) | $(ms "$(metric "$ns" loadgen_p95_seconds)") |" >>"$OUT/summary.md"
+    echo "| $name | $ev | $(sim_events "$name") | $(cat "$OUT/$ns-rescales.txt") | $(rmin "$ns") | $(sim_rmin "$name") | $(mt "$ns" loadgen_sent_total) | $(mt "$ns" loadgen_timed_out_total) | $(mt "$ns" loadgen_failed_total) | $(ms "$(mt "$ns" loadgen_p95_seconds)") |" >>"$OUT/summary.md"
 done
 {
     echo
@@ -194,9 +205,5 @@ cat "$OUT/summary.md"
 # --- assertions (everything else is only reported) -------------------------------
 ((default_events >= 1)) || fail "the default HPA never scaled"
 ((tuned_events >= 1)) || fail "the tuned HPA never scaled"
-want=$(hpa x "$OUT/behavior.yaml" | kubectl create --dry-run=client -o json -f - | jq -S .spec.behavior)
-got=$(kubectl -n $NS_TUN get hpa server -o json | jq -S .spec.behavior)
-[[ $want == "$got" ]] || fail "the tuned HPA's spec.behavior differs from the recommendation"
-[[ $(kubectl -n $NS_DEF get hpa server -o json | jq -c .spec.behavior) == null ]] || fail "the default HPA has a behavior"
 ((tuned_events < default_events)) || fail "tuned scaled $tuned_events times, default $default_events: not fewer"
 log "PASS: tuned $tuned_events scale events, default $default_events"
