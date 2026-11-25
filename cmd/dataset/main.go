@@ -47,8 +47,22 @@ func (a *Acc) Read(r io.Reader) (rows, bad int, err error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for sc.Scan() {
-		f := bytes.Split(sc.Bytes(), []byte{','})
-		if len(f) < 5 {
+		line := sc.Bytes()
+		// timestamp,msname,msinstanceid,nodeid,cpu_utilization,...
+		var f [5][]byte
+		rest, ok := line, true
+		for i := range f {
+			j := bytes.IndexByte(rest, ',')
+			if j < 0 {
+				if i < 4 {
+					ok = false
+					break
+				}
+				j = len(rest)
+			}
+			f[i], rest = rest[:j], rest[min(j+1, len(rest)):]
+		}
+		if !ok {
 			bad++
 			continue
 		}
@@ -59,11 +73,10 @@ func (a *Acc) Read(r io.Reader) (rows, bad int, err error) {
 			bad++ // includes the header line
 			continue
 		}
-		name := string(f[1])
-		s := local[name]
+		s := local[string(f[1])]
 		if s == nil {
 			s = &svc{make([]float32, a.minutes), make([]uint16, a.minutes)}
-			local[name] = s
+			local[string(f[1])] = s
 		}
 		s.sum[m] += float32(u)
 		s.cnt[m]++
