@@ -47,6 +47,55 @@ Nothing here replaces these tools; they tune other things.
 
 As far as I know none of them recommends `spec.behavior`.
 
+## Why behavior needs tuning
+
+`spec.behavior` exists because people asked for control over HPA thrash, and the
+knobs are still set by guesswork:
+
+- [kubernetes/kubernetes#39090](https://github.com/kubernetes/kubernetes/issues/39090) "HPA should have scale down/up limits" (2016, 37 comments), [#65097](https://github.com/kubernetes/kubernetes/issues/65097) "Possible to limit scale down?" (2018) and [#69428](https://github.com/kubernetes/kubernetes/issues/69428) (2018) are the issues KEP-853 cites as its motivation. `spec.behavior` came out of them.
+- [#116984](https://github.com/kubernetes/kubernetes/issues/116984) "Allow custom tolerance levels for horizontal pod autoscalers" (2023, 58 thumbs-up) led to KEP-4951: per-direction `tolerance` in `spec.behavior`, now stable.
+- None of these tells you which values suit a given workload. That is the question this tool answers from the workload's own history.
+
+## Benchmark: 1,500 services from the Alibaba trace
+
+**Result:**
+- Tuning on a workload's own history cut scale events by 31% against the Kubernetes default on unseen hours.
+- A fixed common-practice setting did about as well: 25% fewer events, with far less under-provisioning.
+- Per-workload tuning didn't beat a good fixed setting on this trace.
+
+Setup:
+- Data: per-minute CPU demand for 1,500 services from Alibaba's 2022 microservices trace, 39 hours each (`data/README.md`).
+- Split: services are split by SHA-256 into a design set (778) and a held-out set (722).
+- Tuning: each service is tuned on its first 70% of minutes and scored on the last 30%.
+- Freeze: the protocol, grid and selection rule were fixed before any run (`reports/PROTOCOL.md`), the code was frozen before the held-out run (`reports/FREEZE.md`), and the held-out set was run once (`reports/RUNS.md`).
+
+Held-out set, pooled over the 722 services' evaluation hours:
+
+| behavior | scale events/hour | under-provisioned minutes | replica-hours |
+|---|---:|---:|---:|
+| Kubernetes default | 3.431 | 1,401 | 345,970 |
+| common practice (scale-down 600 s, 50% per 60 s) | 2.567 (−25.2%) | 1,046 (−25.3%) | 351,805 (+1.7%) |
+| tuned per service | 2.378 (−30.7%) | 1,300 (−7.2%) | 350,365 (+1.3%) |
+
+Per service, against the default, on the criteria the tuner selects on:
+
+| | tuned | common practice |
+|---|---:|---:|
+| better: under-provisioning no higher, replica-hours ≤ 1.10×, strictly fewer events | 363 of 722 (50.3%) | 391 of 722 (54.2%) |
+| worse on under-provisioning or cost | 123 of 722 (17.0%) | 38 of 722 (5.3%) |
+
+Tuned beat common practice on 238 services (33.0%) and was worse on 143 (19.8%). The design set gave the same picture (`reports/bench-design.md`):
+- tuned better on 53.7%, worse on 12.5%;
+- common practice better on 56.8%, worse on 5.3%.
+
+**Why tuning lost.** This is an observation made after the held-out run, not part of the protocol:
+- 507 of 722 services were tuned to a scale-up stabilization window of 30 or 60 s.
+- Of the 103 services where tuning had more under-provisioning than the default, 99 had such a window.
+- A scale-up delay looked free on the tuning hours, but it missed new bursts in the evaluation hours.
+- Common practice leaves scale-up at the default.
+
+So tuning scale-down from history held up out of sample; slowing scale-up didn't. A next version would keep scale-up at the default, or require a margin before slowing it, and would need fresh held-out data, since this held-out set has been used.
+
 ## Tested in a real cluster
 
 `e2e/run.sh` (the `e2e` CI job) runs the real HPA controller on kind with
@@ -75,8 +124,12 @@ unseen load.
 
 ## Status
 
-Phase 1: simulator, tuner, CLI (file and Prometheus), the dataset extract, the
-benchmark protocol and the kind end-to-end test. The benchmark has not been run.
+Phase 1 is done:
+- the simulator, tuner and CLI (file and Prometheus);
+- the dataset extract;
+- the benchmark protocol and its frozen held-out run (above);
+- the kind end-to-end test.
+
 `--hpa ns/name` is not implemented.
 
 ## Limits so far
@@ -86,5 +139,12 @@ benchmark protocol and the kind end-to-end test. The benchmark has not been run.
 - Single metric (CPU Utilization), one metric window, a fixed pod start delay, immediate pod deletion, and no node-level effects (no autoscaler lag, no pending pods).
 - The history must contain the bursts you care about; a few quiet days say little about a launch day.
 - Under-provisioned minutes count any interval where demand exceeds ready capacity, however small the excess.
+- **The benchmark:**
+  - It uses one trace: 39 hours of one company's services, at one-minute resolution, so bursts shorter than a minute are invisible to it.
+  - The trace's CPU utilisation is max-min normalised by its authors, so container-units are relative, not cores.
+  - Every service is simulated with the same request, target and pod start delay.
+- **No fallback cases.** The tuner always found a qualifying candidate (0 fallbacks in both sets), so the keep-the-default path is tested only by unit tests.
+- **Cost is under-counted.** In the one real-cluster run, real replica-minutes were 6–15% above the simulator's.
+- **Tolerance isn't tuned.** Since KEP-4951 (now stable), `spec.behavior` can set a per-direction `tolerance`; the tuner keeps the 10% default.
 
 License: Apache-2.0.
