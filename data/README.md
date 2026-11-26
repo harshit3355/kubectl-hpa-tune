@@ -1,7 +1,7 @@
 # Data
 
-`workloads.csv.gz` (built once the extract finishes) is a compact extract of the
-Alibaba microservices trace.
+`workloads.csv.gz` (7,603,289 bytes, 1,500 services × 2,340 minutes) is a compact
+extract of the Alibaba microservices trace.
 
 ## Source
 
@@ -33,4 +33,18 @@ go run ./cmd/dataset -in ./data/raw -out data/workloads.csv.gz
 cd data && sha256sum workloads.csv.gz README.md > SHA256SUMS
 ```
 
-The filter, the counts it dropped and the size are listed below once the extract is built.
+## Filter and counts (built 2026-11-26)
+
+Input: 78 files, 1,097,089,889 rows (78 skipped lines, the headers), 2,340 minutes,
+28,282 services. Filters run in this order:
+
+| step | rule | dropped | left |
+|---|---|---:|---:|
+| coverage | a sample in at least 95% of minutes | 278 | 28,004 |
+| size | mean demand at least 1 container-unit | 21,269 | 6,735 |
+| variation | std/mean at least 0.15 (flat services need no autoscaler) | 1,241 | 5,494 |
+| cap | the 1,500 with the lowest SHA-256 of the service id | 3,994 | 1,500 |
+
+The cap keeps an unbiased subset that doesn't depend on file or map order. Each gzip
+stream's CRC-32 is checked while reading, so a corrupt download fails the build.
+`SHA256SUMS` covers this file and the extract.
