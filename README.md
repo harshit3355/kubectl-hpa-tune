@@ -15,6 +15,8 @@ Disabled are supported.
 
 ## Usage
 
+The code is public for reading; for permission to use it, open an issue.
+
 ```
 go build -o kubectl-hpa-tune .
 
@@ -147,4 +149,4 @@ Phase 1 is done:
 - **Cost is under-counted.** In the one real-cluster run, real replica-minutes were 6–15% above the simulator's.
 - **Tolerance isn't tuned.** Since KEP-4951 (now stable), `spec.behavior` can set a per-direction `tolerance`; the tuner keeps the 10% default.
 
-License: Apache-2.0.
+License: all rights reserved; see [LICENSE](LICENSE). `data/workloads.csv.gz` is derived from the Alibaba trace; its source and terms are in [`data/README.md`](data/README.md).
