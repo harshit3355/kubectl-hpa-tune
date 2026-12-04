@@ -17,5 +17,16 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race -count=1 ./...
-      - name: data checksums
-        run: cd data && sha256sum -c SHA256SUMS
+      # The real extract is rebuilt from the public trace (data/README.md) and isn't in the
+      # repository, so the data path runs end to end on a small synthetic trace instead.
+      - name: dataset and bench on a synthetic trace
+        run: |
+          mkdir -p "$RUNNER_TEMP/raw"
+          awk 'BEGIN { print "timestamp,msname,msinstanceid,nodeid,cpu_utilization,memory_utilization"
+            for (s = 0; s < 40; s++) for (m = 0; m < 120; m++) for (p = 0; p < 2; p++)
+              printf "%d,MS_%d,MS_%d_POD_%d,N1,%.4f,0.1\n", m * 60000, s, s, p, 1 + 0.8 * sin((m + 7 * s) / 6) }' \
+            > "$RUNNER_TEMP/raw/synthetic.csv"
+          go run ./cmd/dataset -in "$RUNNER_TEMP/raw" -minutes 120 -out "$RUNNER_TEMP/workloads.csv.gz"
+          for set in design heldout; do
+            go run ./cmd/bench -in "$RUNNER_TEMP/workloads.csv.gz" -set $set -out "$RUNNER_TEMP/bench-$set"
+          done

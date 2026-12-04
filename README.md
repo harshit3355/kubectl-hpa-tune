@@ -66,7 +66,7 @@ knobs are still set by guesswork:
 - Per-workload tuning didn't beat a good fixed setting on this trace.
 
 Setup:
-- Data: per-minute CPU demand for 1,500 services from Alibaba's 2022 microservices trace, 39 hours each (`data/README.md`).
+- Data: per-minute CPU demand for 1,500 services from Alibaba's public 2022 microservices trace, 39 hours each. The results below were measured on that extract. It isn't stored in this repository; [`data/README.md`](data/README.md) rebuilds it from the trace and gives its checksum.
 - Split: services are split by SHA-256 into a design set (778) and a held-out set (722).
 - Tuning: each service is tuned on its first 70% of minutes and scored on the last 30%.
 - Freeze: the protocol, grid and selection rule were fixed before any run (`reports/PROTOCOL.md`), the code was frozen before the held-out run (`reports/FREEZE.md`), and the held-out set was run once (`reports/RUNS.md`).
@@ -128,11 +128,13 @@ unseen load.
 
 Phase 1 is done:
 - the simulator, tuner and CLI (file and Prometheus);
-- the dataset extract;
+- the dataset builder (the extract is rebuilt from the public trace, not stored here);
 - the benchmark protocol and its frozen held-out run (above);
 - the kind end-to-end test.
 
 `--hpa ns/name` is not implemented.
+
+CI runs the unit tests, then `cmd/dataset` and `cmd/bench` end to end on a small synthetic trace that the workflow generates, because the real extract isn't in the repository.
 
 ## Limits so far
 
@@ -149,4 +151,4 @@ Phase 1 is done:
 - **Cost is under-counted.** In the one real-cluster run, real replica-minutes were 6–15% above the simulator's.
 - **Tolerance isn't tuned.** Since KEP-4951 (now stable), `spec.behavior` can set a per-direction `tolerance`; the tuner keeps the 10% default.
 
-License: all rights reserved; see [LICENSE](LICENSE). `data/workloads.csv.gz` is derived from the Alibaba trace; its source and terms are in [`data/README.md`](data/README.md).
+License: all rights reserved; see [LICENSE](LICENSE). The benchmark extract is derived from the Alibaba trace and isn't distributed here; its source, terms and rebuild steps are in [`data/README.md`](data/README.md).

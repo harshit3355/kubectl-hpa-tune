@@ -1,3 +1,5 @@
 /bin/
 *.exe
 /dist/
+/data/raw/
+/data/workloads.csv.gz
