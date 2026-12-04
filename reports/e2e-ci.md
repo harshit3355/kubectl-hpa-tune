@@ -1,4 +1,4 @@
-GitHub Actions run 45652717879, commit e83b670669873a930881726867898cd693d77e24, on ubuntu-latest (2 vCPU), kind, Kubernetes HPA controller, metrics-server v0.7.2. Output of `e2e/run.sh`; the run is the `e2e` job of `.github/workflows/ci.yaml`.
+Recorded GitHub Actions run, commit e83b670669873a930881726867898cd693d77e24, on ubuntu-latest (2 vCPU), kind, Kubernetes HPA controller, metrics-server v0.7.2. Output of `e2e/run.sh`; the run is the `e2e` job of `.github/workflows/ci.yaml`.
 
 # e2e: real HPA on kind, default behavior vs the behavior kubectl-hpa-tune recommends
 

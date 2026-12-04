@@ -106,7 +106,7 @@ request, target 70%, 1-15 replicas) gets the same 28-minute load twice, in
 turn: bursts of 24 requests/s every 9 minutes over a 3 requests/s base. The
 first HPA has no `spec.behavior`; the second gets the one this tool recommends
 for that demand (scale-up window 60 s, scale-down window 600 s, 10% per 60 s).
-Run 45652717879 (details in `reports/e2e-ci.md`):
+Recorded e2e run (output in `reports/e2e-ci.md`):
 
 | behavior | real scale events | simulated | replica-minutes real / simulated | timed-out requests |
 |---|---:|---:|---:|---:|
