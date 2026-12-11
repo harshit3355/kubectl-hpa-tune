@@ -13,6 +13,8 @@ windows, and the `Pods` / `Percent` policy limits over `periodSeconds` using the
 replica-change history, as the controller does. `selectPolicy` Max, Min and
 Disabled are supported.
 
+Write-up on Medium: [31% Fewer HPA Scale Events, and a Fixed Setting Did About as Well](https://medium.com/@harshitnagila555/31-fewer-hpa-scale-events-and-a-fixed-setting-did-about-as-well-7de96bcb80cf)
+
 ## Usage
 
 The code is public for reading; for permission to use it, open an issue.
