@@ -27,9 +27,18 @@ kubectl-hpa-tune --file history.csv --request 0.5 --target 70 --min 1 --max 50
 
 # or from Prometheus (the query must return demand in cores as one series)
 kubectl-hpa-tune --prometheus http://prometheus:9090 \
-  --query 'sum(rate(container_cpu_usage_seconds_total{namespace="shop",pod=~"web-.*"}[2m]))' \
+  --query 'sum(rate(container_cpu_usage_seconds_total{namespace="shop",pod=~"web-.*",container!=""}[2m]))' \
   --range 7d --step 1m --request 0.5 --target 70 --min 1 --max 50
+
+# or let it read all of that from the cluster
+kubectl-hpa-tune --prometheus http://prometheus:9090 --hpa shop/web
 ```
+
+`--hpa namespace/name` runs `kubectl get` with your current context. It takes the
+target, min and max from the HPA and the CPU request from its Deployment or
+StatefulSet, summed the way the HPA controller does (the pod-level request, or
+every container and sidecar). It also builds the query, and prints what it used.
+Any flag you give wins. It only reads.
 
 Other flags: `--limit-factor` (a ready pod serves up to request x factor cores,
 default 1) and `--pod-start` (seconds to ready, default 30).
@@ -129,12 +138,10 @@ unseen load.
 ## Status
 
 Phase 1 is done:
-- the simulator, tuner and CLI (file and Prometheus);
+- the simulator, tuner and CLI (file, Prometheus, and `--hpa` to read the settings from a cluster);
 - the dataset builder (the extract is rebuilt from the public trace, not stored here);
 - the benchmark protocol and its frozen held-out run (above);
 - the kind end-to-end test.
-
-`--hpa ns/name` is not implemented.
 
 CI runs the unit tests, then `cmd/dataset` and `cmd/bench` end to end on a small synthetic trace that the workflow generates, because the real extract isn't in the repository.
 
