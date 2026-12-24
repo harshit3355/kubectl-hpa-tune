@@ -138,6 +138,10 @@ run_one() {
         ((SECONDS < deadline)) || fail "$ns: the HPA never became active"
         sleep 5
     done
+    # --hpa reads the same settings from the live objects as the flags above.
+    dist/kubectl-hpa-tune --file "$OUT/demand.csv" --hpa "$ns/server" --pod-start $POD_START |
+        grep -v "^# hpa $ns/server:" | diff - "$OUT/recommendation.txt" || fail "$ns: --hpa differs from the flags"
+    log "ok: --hpa $ns/server gives the same recommendation as the flags"
     kubectl -n "$ns" scale deploy/loadgen --replicas=1 >/dev/null
     kubectl -n "$ns" rollout status deploy/loadgen --timeout 120s >/dev/null
     log "$ns: load started, $total s"

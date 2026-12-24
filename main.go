@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/harshit3355/kubectl-hpa-tune/internal/data"
@@ -34,14 +35,51 @@ func run(args []string, out io.Writer) error {
 	maxR := fs.Int("max", 0, "maxReplicas")
 	lf := fs.Float64("limit-factor", 1, "a ready pod serves up to request x limit-factor cores")
 	podStart := fs.Float64("pod-start", 30, "seconds from pod creation to ready")
+	hpaRef := fs.String("hpa", "", "namespace/name of an HPA to read request, target, min, max and the query from, with kubectl; flags you give win")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *hpaRef != "" {
+		ns, name, ok := strings.Cut(*hpaRef, "/")
+		if !ok || ns == "" || name == "" {
+			return fmt.Errorf("--hpa wants namespace/name")
+		}
+		h, util, err := getHPA(ns, name)
+		if err != nil {
+			return err
+		}
+		given := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+		if !given["target"] {
+			*target = util
+		}
+		if !given["min"] && h.Spec.MinReplicas != nil {
+			*minR = *h.Spec.MinReplicas
+		}
+		if !given["max"] {
+			*maxR = h.Spec.MaxReplicas
+		}
+		if !given["request"] {
+			if *request, err = podRequest(ns, h); err != nil {
+				return err
+			}
+		}
+		fmt.Fprintf(out, "# hpa %s: request %g cores, target %g%%, %d-%d replicas\n", *hpaRef, *request, *target, *minR, *maxR)
+		if len(h.Spec.Metrics) > 1 {
+			fmt.Fprintln(out, "# this HPA also scales on other metrics; only CPU is simulated")
+		}
+		if *prom != "" && !given["query"] {
+			if *query, err = demandQuery(ns, h); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "# query: %s\n", *query)
+		}
 	}
 	switch {
 	case (*file == "") == (*prom == ""):
 		return fmt.Errorf("give exactly one of --file or --prometheus")
 	case *prom != "" && *query == "":
-		return fmt.Errorf("--prometheus needs --query")
+		return fmt.Errorf("--prometheus needs --query or --hpa")
 	case *request <= 0 || *target <= 0 || *lf <= 0:
 		return fmt.Errorf("--request, --target and --limit-factor must be positive")
 	case *minR < 1 || *maxR < *minR:
